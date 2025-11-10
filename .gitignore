@@ -1,0 +1,10 @@
+.env
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+venv/
+pgdata/
+opensearchdata/
+*.sqlite
+.DS_Store

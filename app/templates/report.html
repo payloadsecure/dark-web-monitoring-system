@@ -1,0 +1,17 @@
+<!doctype html>
+<html>
+  <head><meta charset="utf-8"><title>DWMS Report</title></head>
+  <body>
+    <h1>Dark Web Monitoring System - Report</h1>
+    <p>Client: {{ client_id }}</p>
+    <p>Generated: {{ generated_at }}</p>
+    <hr/>
+    {% for f in findings %}
+      <div style="padding:8px;border:1px solid #ddd;margin-bottom:8px;">
+        <h3>{{ f.title or f.source }} — score: {{ f.score }}</h3>
+        <pre style="white-space:pre-wrap;font-family:monospace">{{ f.content }}</pre>
+        <small>source: {{ f.source }} | status: {{ f.status }}</small>
+      </div>
+    {% endfor %}
+  </body>
+</html>

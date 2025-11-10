@@ -1,0 +1,168 @@
+# docker-compose.yml
+# Dark Web Monitoring System - final cleaned compose
+# NOTE: keep .env in repo root (gitignored) and update before running
+
+version: "3.8"
+
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    container_name: dwms_web
+    env_file: .env
+    ports:
+      - "${WEB_PORT:-8000}:8000"
+    depends_on:
+      - db
+      - redis
+      - opensearch
+      - torproxy
+    volumes:
+      - .:/opt/dwms     # ✅ Mount everything into container (instead of only /app & /collectors)
+      - ./logs/web:/var/log/dwms/web   # Keep logs if you want    # Do NOT auto-restart on your personal PC. Switch to unless-stopped in production.
+    restart: "no"
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8000/health || exit 1"]
+      interval: 20s
+      timeout: 3s
+      retries: 3
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    container_name: dwms_worker
+    env_file: .env
+    depends_on:
+      - db
+      - redis
+      - opensearch
+      - torproxy
+    volumes:
+      - ./collectors:/opt/dwms/collectors
+      - ./app:/opt/dwms/app
+      - ./logs/worker:/var/log/dwms/worker
+    restart: "no"
+    command: ["celery","-A","app.tasks:celery_app","worker","--loglevel=info","-Q","collectors,default,celery"]
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  beat:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    container_name: dwms_beat
+    env_file: .env
+    depends_on:
+      - redis
+      - web
+    volumes:
+      - ./collectors:/opt/dwms/collectors
+      - ./app:/opt/dwms/app
+    command: ["celery", "-A", "app.scheduler:celery_app", "beat", "--loglevel=info"]
+    restart: "no"
+
+  redis:
+    image: redis:7
+    container_name: dwms_redis
+    restart: "no"
+    command: ["redis-server","--appendonly","yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+  db:
+    image: postgres:15
+    container_name: dwms_db
+    restart: "no"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-payload}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-payloadpass}
+      POSTGRES_DB: ${POSTGRES_DB:-payloaddb}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./logs/postgres:/var/log/dwms/postgres
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-payload} -d ${POSTGRES_DB:-payloaddb} || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  opensearch:
+      image: opensearchproject/opensearch:2.12.0
+      container_name: dwms_opensearch
+      restart: "no"
+      environment:
+        - discovery.type=single-node
+        - OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m
+        - bootstrap.memory_lock=true
+        - plugins.security.disabled=true
+        - OPENSEARCH_INITIAL_ADMIN_PASSWORD=${OPENSEARCH_INITIAL_ADMIN_PASSWORD:-DwmS@2025_Str0ng!}
+      ulimits:
+        memlock:
+          soft: -1
+          hard: -1
+      volumes:
+        - opensearchdata:/usr/share/opensearch/data
+        - ./logs/opensearch:/var/log/dwms/opensearch
+      ports:
+        - "${OPENSEARCH_PORT:-9200}:9200"
+      healthcheck:
+        test: ["CMD-SHELL", "curl -fsS http://localhost:9200/ || exit 1"]
+        interval: 20s
+        timeout: 5s
+        retries: 5
+      logging:
+        driver: "json-file"
+        options:
+          max-size: "50m"
+          max-file: "5"
+
+  torproxy:
+    # modern stable tor SOCKS5 proxy container (simple, maintained)
+    image: osminogin/tor-simple:latest
+    container_name: dwms_torproxy
+    restart: "no"
+    ports:
+      - "9050:9050"
+    volumes:
+      - ./logs/tor:/var/log/dwms/tor
+    healthcheck:
+      # check port is listening inside container
+      test: ["CMD-SHELL", "ss -ltn | grep -q ':9050' || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  pgdata:
+  opensearchdata:
+  redisdata:
